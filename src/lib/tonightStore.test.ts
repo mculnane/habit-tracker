@@ -89,6 +89,14 @@ describe('turning it on', () => {
   })
 })
 
+/** Makes every call to Reader take this long. */
+function slowly(ms: number) {
+  vi.stubGlobal('fetch', async (...args: Parameters<FakeReader['fetch']>) => {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    return reader.fetch(...args)
+  })
+}
+
 describe('night by night', () => {
   it('shows the same card all day and a different one tomorrow', async () => {
     const tonight = await turnedOn(shortlisted('a'), shortlisted('b', { saved_at: '2026-06-18T09:00:00Z' }))
@@ -192,6 +200,23 @@ describe('reading it', () => {
     await nextDay()
     await tonight.refresh()
     expect(tonight.current()).toMatchObject({ card: { id: 'b' }, done: false })
+  })
+
+  it("doesn't come back if it was read to the end but never archived", async () => {
+    const tonight = await turnedOn(shortlisted('a'), old('b'), old('c'))
+    tonight.open()
+    reader.find('a').reading_progress = 0.95
+    reader.find('b').reading_progress = 0.95
+    await nextDay()
+    await tonight.refresh()
+    expect(tonight.current()).toMatchObject({ card: { id: 'c' }, done: false })
+  })
+
+  it('leaves out something tagged as work since the list was read', async () => {
+    const tonight = await turnedOn(shortlisted('a'), old('b'), old('c'))
+    reader.find('b').tags = { work: { name: 'work' } }
+    await tonight.another()
+    expect(tonight.current().card?.id).toBe('c')
   })
 
   it('finds another if the card is deleted in Reader', async () => {
@@ -298,6 +323,30 @@ describe('archiving', () => {
     expect(tonight.current().card?.id).toBe('b')
   })
 
+  it('can be undone while an earlier one is being sent', async () => {
+    const tonight = await turnedOn(shortlisted('a'), old('b'), old('c'))
+    await tonight.archive()
+    await vi.advanceTimersByTimeAsync(4_000)
+    await tonight.archive()
+    slowly(1_000)
+    await vi.advanceTimersByTimeAsync(1_500)
+    tonight.undoArchive()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(reader.find('a').location).toBe('archive')
+    expect(reader.find('b').location).toBe('later')
+  })
+
+  it('gives the full time to undo it a second time', async () => {
+    const tonight = await turnedOn(shortlisted('a'), old('b'))
+    await tonight.archive()
+    await vi.advanceTimersByTimeAsync(2_000)
+    tonight.undoArchive()
+    await tonight.archive()
+    await vi.advanceTimersByTimeAsync(4_900)
+    expect(tonight.current().justArchived?.id).toBe('a')
+    expect(reader.find('a').location).toBe('shortlist')
+  })
+
   it('can still be undone after a change in another tab', async () => {
     let otherTab: (event: { key: string }) => void = () => {}
     vi.stubGlobal('addEventListener', (_: string, listener: typeof otherTab) => (otherTab = listener))
@@ -392,6 +441,33 @@ describe('when things go wrong', () => {
     expect(tonight.current().choices).toBe(151)
   })
 
+  it.each([429, 500, 'offline' as const])("doesn't say there is nothing when Later can't be read: %s", async (fault) => {
+    reader = new FakeReader([old('a')])
+    vi.stubGlobal('fetch', async (...args: Parameters<FakeReader['fetch']>) => {
+      reader.fault = args[0].includes('location=later') ? fault : null
+      return reader.fetch(...args)
+    })
+    const tonight = createTonight()
+    await tonight.turnOn('good')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(tonight.current().card).toBeNull()
+    expect(tonight.current().problem).not.toBeNull()
+    reader.fault = null
+    vi.stubGlobal('fetch', reader.fetch)
+    await tonight.refresh()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(tonight.current()).toMatchObject({ card: { id: 'a' }, problem: null })
+  })
+
+  it('finds something just saved to Later when there was nothing left', async () => {
+    const tonight = await turnedOn()
+    await vi.advanceTimersByTimeAsync(60_000)
+    reader.documents.push(old('a', { updated_at: new Date().toISOString() }))
+    await tonight.refresh()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(tonight.current().card?.id).toBe('a')
+  })
+
   it('starts afresh if what was kept is unreadable', () => {
     store.set('tonight', '{oops')
     expect(createTonight().current().on).toBe(false)
@@ -410,6 +486,18 @@ describe('turning it off', () => {
     expect(store.size).toBe(0)
     // Bar the last thing it was asked to do
     expect(reader.find('a').location).toBe('archive')
+  })
+
+  it("doesn't save a token that was still being checked", async () => {
+    reader = new FakeReader([shortlisted('a')])
+    slowly(3_000)
+    const tonight = createTonight()
+    const turningOn = tonight.turnOn('good')
+    tonight.turnOff()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await turningOn).toBeNull()
+    expect(tonight.current().on).toBe(false)
+    expect(store.size).toBe(0)
   })
 
   it('stops reading Later, and starts it again from the top if turned back on', async () => {

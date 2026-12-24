@@ -15,9 +15,6 @@ const BUSY_MS = 60_000
 
 const LATER_EVERY_MS = 12 * 60 * 60 * 1000
 
-/** Scrolled this far, an article counts as read even if it hasn't been archived. */
-const READ_TO = 0.9
-
 /** Everything kept on the device, including the token. None of it goes to Supabase. */
 interface Kept {
   token: string
@@ -86,6 +83,9 @@ export function createTonight() {
   let asked = false
   /** The search for the next card, if there's one under way. */
   let search: symbol | null = null
+  /** The token being tried, if there is one. */
+  let trying: symbol | null = null
+  let undoTimer: ReturnType<typeof setTimeout> | undefined
   const listeners = new Set<() => void>()
 
   if (kept) startNight(kept)
@@ -159,7 +159,7 @@ export function createTonight() {
     keep(k, shortlist.articles)
     if (!card || card !== k.card) return
     if (!found) k.card = null
-    else if (found.archived || found.progress >= READ_TO) k.done = true
+    else if (found.finished) k.done = true
   }
 
   function keep(k: Kept, articles: Article[]) {
@@ -174,7 +174,8 @@ export function createTonight() {
   async function readLater() {
     const k = kept
     if (!k || reading === k) return
-    if (!k.cursor && k.readAt && Date.now() - Date.parse(k.readAt) < LATER_EVERY_MS) return
+    // With nothing to show, anything saved since is worth asking for
+    if (k.card && !k.cursor && k.readAt && Date.now() - Date.parse(k.readAt) < LATER_EVERY_MS) return
     reading = k
     if (!k.cursor) k.readingSince = new Date().toISOString()
     try {
@@ -186,6 +187,7 @@ export function createTonight() {
           ...(k.cursor && { pageCursor: k.cursor }),
         })
         if (kept !== k) break
+        problem = null
         keep(k, page.articles)
         k.cursor = page.next
         if (!k.cursor) k.readAt = k.readingSince
@@ -195,6 +197,7 @@ export function createTonight() {
         await wait(PAGE_GAP_MS)
       }
     } catch (error) {
+      if (kept === k && !k.card) problem = problemOf(error)
       if (problemOf(error) === 'busy') setTimeout(readLater, BUSY_MS)
       // It may be the cursor Reader has forgotten, so the next read starts again
       else if (problemOf(error) === 'other') k.cursor = null
@@ -235,7 +238,7 @@ export function createTonight() {
     if (article.shortlisted) return true
     try {
       const found = await findArticle(k.token, article.id)
-      return found !== null && !found.archived
+      return found !== null && found.waiting
     } catch (error) {
       if (problemOf(error) === 'token') throw error
       return true
@@ -281,7 +284,7 @@ export function createTonight() {
     k.archiving.push({ article, opened: k.opened })
     delete k.articles[article.id]
     justArchived = article
-    setTimeout(() => {
+    undoTimer = setTimeout(() => {
       if (justArchived === article) justArchived = null
       tell()
       if (kept) void sendArchived(kept)
@@ -295,6 +298,7 @@ export function createTonight() {
     const k = kept
     const item = k?.archiving.find((i) => i.article.id === justArchived?.id)
     justArchived = null
+    clearTimeout(undoTimer)
     if (k && item) {
       k.archiving = k.archiving.filter((other) => other !== item)
       k.articles[item.article.id] = item.article
@@ -309,7 +313,8 @@ export function createTonight() {
   /** Tells Reader what has been archived, bar what can still be undone. Anything it can't take waits for next time. */
   async function sendArchived(k: Kept) {
     for (const item of k.archiving) {
-      if (item.article.id === justArchived?.id) continue
+      // Undo may have taken it out while an earlier one was being sent
+      if (!k.archiving.includes(item) || item.article.id === justArchived?.id) continue
       try {
         await archiveArticle(k.token, item.article.id)
         k.archiving = k.archiving.filter((other) => other !== item)
@@ -322,11 +327,14 @@ export function createTonight() {
 
   /** Says what's wrong if Reader won't have the token. */
   async function turnOn(token: string): Promise<ReaderProblem | null> {
+    const mine = (trying = Symbol())
     try {
       await listArticles(token, { location: 'shortlist' })
     } catch (error) {
       return problemOf(error)
     }
+    // Signed out while Readwise was thinking about it
+    if (trying !== mine) return null
     kept = { ...(kept ?? blank()), token }
     problem = null
     search = null
@@ -342,6 +350,7 @@ export function createTonight() {
     kept = null
     problem = null
     search = null
+    trying = null
     changed()
   }
 

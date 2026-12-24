@@ -19,7 +19,7 @@ describe('listArticles', () => {
     expect((await list()).map((a) => a.minutes)).toEqual([10, 11])
   })
 
-  it('leaves out books, videos, PDFs, scraps and work', async () => {
+  it('leaves out books, videos, PDFs, scraps, work and anything finished', async () => {
     reading(
       { id: 'article' },
       { id: 'email', category: 'email' },
@@ -29,7 +29,8 @@ describe('listArticles', () => {
       { id: 'video', category: 'video', word_count: null },
       { id: 'login page', word_count: 199 },
       { id: 'unread by Reader', word_count: null },
-      { id: 'work', tags: { work: { name: 'work' } } }
+      { id: 'work', tags: { work: { name: 'work' } } },
+      { id: 'finished', reading_progress: 0.9 }
     )
     expect((await list()).map((a) => a.id)).toEqual(['article', 'email', 'feed'])
   })
@@ -72,8 +73,8 @@ describe('listArticles', () => {
 describe('one article', () => {
   it('finds where it has got to', async () => {
     reading({ id: 'a', reading_progress: 0.4 }, { id: 'b', location: 'archive', reading_progress: null })
-    expect(await findArticle('good', 'a')).toEqual({ archived: false, progress: 0.4 })
-    expect(await findArticle('good', 'b')).toEqual({ archived: true, progress: 0 })
+    expect(await findArticle('good', 'a')).toEqual({ finished: false, waiting: true })
+    expect(await findArticle('good', 'b')).toEqual({ finished: true, waiting: false })
     expect(await findArticle('good', 'gone')).toBeNull()
   })
 

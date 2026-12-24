@@ -18,9 +18,10 @@ export interface Article {
 
 /** Where an article has got to, which only Reader knows. */
 export interface Whereabouts {
-  archived: boolean
-  /** How far down it has been scrolled, from 0 to 1. */
-  progress: number
+  /** Archived, or read to the end. */
+  finished: boolean
+  /** Still something to put up: not finished, and not tagged as work since. */
+  waiting: boolean
 }
 
 export interface Page {
@@ -65,6 +66,9 @@ const READABLE = ['article', 'email', 'rss']
 /** Fewer words than this and Reader saved a login page or a video's blurb. */
 const FEWEST_WORDS = 200
 
+/** Scrolled this far, an article counts as read even if it hasn't been archived. */
+const READ_TO = 0.9
+
 async function call(token: string, path: string, init: RequestInit = {}): Promise<Response> {
   let response: Response
   try {
@@ -91,14 +95,14 @@ export async function listArticles(
   query: { location: 'shortlist' | 'later'; category?: 'article'; updatedAfter?: string; pageCursor?: string }
 ): Promise<Page> {
   const { results, nextPageCursor } = await list(token, query)
-  return { articles: results.filter(isReadable).map(toArticle), next: nextPageCursor }
+  return { articles: results.filter(isWaiting).map(toArticle), next: nextPageCursor }
 }
 
 /** Null if it has been deleted. */
 export async function findArticle(token: string, id: string): Promise<Whereabouts | null> {
   const { results } = await list(token, { id })
   const found = results.find((d) => d.id === id)
-  return found ? { archived: found.location === 'archive', progress: found.reading_progress ?? 0 } : null
+  return found ? { finished: isFinished(found), waiting: isWaiting(found) } : null
 }
 
 export async function archiveArticle(token: string, id: string): Promise<void> {
@@ -114,7 +118,12 @@ export function readerLink(id: string): string {
   return `https://read.readwise.io/read/${encodeURIComponent(id)}`
 }
 
-function isReadable(d: ReaderDocument): boolean {
+function isFinished(d: ReaderDocument): boolean {
+  return d.location === 'archive' || (d.reading_progress ?? 0) >= READ_TO
+}
+
+function isWaiting(d: ReaderDocument): boolean {
+  if (isFinished(d)) return false
   // Evenings are for anything but work
   return READABLE.includes(d.category) && (d.word_count ?? 0) >= FEWEST_WORDS && !('work' in (d.tags ?? {}))
 }

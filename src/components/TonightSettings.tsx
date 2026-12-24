@@ -84,7 +84,7 @@ export function TonightSettings() {
             {error && <p className="text-red-400">{error}</p>}
             <p className="text-xs text-slate-500">
               The token opens your whole Readwise account. It stays on this device, and goes when you turn this off or
-              sign out.
+              sign out here.
             </p>
           </form>
         )}
