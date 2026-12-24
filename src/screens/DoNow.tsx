@@ -1,6 +1,8 @@
 import { TaskCard } from '../components/TaskCard'
+import { TonightCard } from '../components/TonightCard'
 import { Toast } from '../components/Toast'
 import { useAvailableTasks } from '../hooks/useAvailableTasks'
+import { tonight, useTonight } from '../hooks/useTonight'
 import type { Task, Completion } from '../lib/types'
 
 interface Props {
@@ -13,12 +15,15 @@ interface Props {
 
 export function DoNow({ tasks, completions, onComplete, undoItem, onUndo }: Props) {
   const available = useAvailableTasks(tasks, completions)
+  const { justArchived } = useTonight()
 
   return (
     <div className="flex flex-col gap-4 px-4 pb-24 pt-4">
       <div>
         <h1 className="text-2xl font-bold text-slate-100">What can I do?</h1>
       </div>
+
+      <TonightCard />
 
       {available.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20 text-center">
@@ -44,8 +49,10 @@ export function DoNow({ tasks, completions, onComplete, undoItem, onUndo }: Prop
         </div>
       )}
 
-      {undoItem && (
+      {undoItem ? (
         <Toast message="Task completed" onUndo={onUndo} />
+      ) : (
+        justArchived && <Toast message="Archived in Reader" onUndo={() => tonight.undoArchive()} />
       )}
     </div>
   )

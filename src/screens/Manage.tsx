@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { TaskForm } from '../components/TaskForm'
+import { TonightSettings } from '../components/TonightSettings'
 import { formatFrequency } from '../lib/periods'
 import { sortByUrgency } from '../lib/sortTasks'
 import type { Task, FrequencyType } from '../lib/types'
@@ -178,6 +179,8 @@ export function Manage({ tasks, onAdd, onUpdate, onDelete }: Props) {
           </p>
         </div>
       )}
+
+      <TonightSettings />
     </div>
   )
 }

@@ -25,7 +25,15 @@
 - Every-N-days (`custom_days`) tasks are not period-based: they are scheduled from the last completion (or creation). Hidden until N days have passed, score 1 on the due day, +1 per overdue day. `useCompletions` fetches their recent history with a second query, since their `period_key` is just the completion date. Older rows still carry the legacy `YYYY-CDnnn` block keys; nothing reads those any more.
 - Manage sort: `src/lib/sortTasks.ts` `getUrgencyWeight()` — static frequency-based (no completion data available)
 - Both paths go through `sortByUrgency()` which uses urgencyScore when available, falls back to weight
-- Preview server requires auth — can't visually verify authenticated views in preview
+- Signed-in screens need a session. To see them without signing in, point `VITE_SUPABASE_URL` at a small stand-in server and put a made-up session in `localStorage` under `sb-<first part of its hostname>-auth-token` before the app loads
+
+## Tonight's read
+Optional: one thing from Readwise Reader at the top of Do Now each day, turned on per device by pasting a Readwise access token into Manage.
+- `src/lib/reader.ts` calls Reader's API straight from the browser, `src/lib/tonight.ts` is the picking rule, and `src/lib/tonightStore.ts` holds the state, which the screens share through `src/hooks/useTonight.ts`
+- Token, list and card all sit in `localStorage` under `tonight`, never in Supabase. The token opens the whole Readwise account, and `localStorage` is shared by every site on `mculnane.github.io`, so nothing untrusted should be hosted there
+- Buttons act at once, even while Reader is being asked something. So every answer in the store is checked against what's there when it arrives: keep that up when adding to it
+- Reader allows 20 lists a minute, hence a page of Later every four seconds, and only what has changed after the first time. Its API can archive an article but can't put one in the Shortlist
+- `src/lib/fakeReader.ts` stands in for Reader in the tests. Use invented titles: the repo is public
 
 ## Known Issues
 - Supabase free tier: 2 auth emails/hour — be careful with testing

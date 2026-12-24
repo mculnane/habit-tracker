@@ -7,6 +7,7 @@ import { Login } from './screens/Login'
 import { useTasks } from './hooks/useTasks'
 import { useCompletions } from './hooks/useCompletions'
 import { useAuth } from './hooks/useAuth'
+import { tonight } from './hooks/useTonight'
 
 function AuthenticatedApp({ signOut }: { signOut: () => void }) {
   const { tasks, loading: tasksLoading, addTask, updateTask, deleteTask } = useTasks()
@@ -32,7 +33,10 @@ function AuthenticatedApp({ signOut }: { signOut: () => void }) {
     <div className="mx-auto min-h-dvh max-w-lg">
       <div className="flex items-center justify-end px-4 pt-3">
         <button
-          onClick={signOut}
+          onClick={() => {
+            tonight.turnOff()
+            signOut()
+          }}
           className="rounded text-xs text-slate-500 transition-colors hover:text-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
         >
           Sign out

@@ -1,4 +1,5 @@
 import { getPeriodKey } from './periods'
+import type { Article } from './reader'
 import type { Task, Completion } from './types'
 
 let seq = 0
@@ -35,4 +36,19 @@ export function makeCompletion(task: Task, completedAt: string, periodKey?: stri
 /** Local-time date: at(2026, 9, 7) is 7 Sep 2026 at noon. Month is 1-based. */
 export function at(year: number, month: number, day: number, hour = 12): Date {
   return new Date(year, month - 1, day, hour)
+}
+
+/** An article waiting in Later, saved years ago and quick to read, unless overridden. */
+export function makeArticle(overrides: Partial<Article> = {}): Article {
+  const id = `article-${++seq}`
+  return {
+    id,
+    title: `About ${id}`,
+    site: 'example.com',
+    minutes: 5,
+    shortlisted: false,
+    savedAt: overrides.movedAt ?? '2024-01-01T09:00:00Z',
+    movedAt: '2024-01-01T09:00:00Z',
+    ...overrides,
+  }
 }
