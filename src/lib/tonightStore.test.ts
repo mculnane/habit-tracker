@@ -20,7 +20,9 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
+afterEach(async () => {
+  // Or what's still under way would carry on into the next test, asking the real Reader
+  await settle()
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -29,6 +31,12 @@ afterEach(() => {
 const shortlisted = (id: string, more: Partial<FakeDocument> = {}) =>
   makeDocument({ id, location: 'shortlist', saved_at: YESTERDAY, ...more })
 const old = (id: string, more: Partial<FakeDocument> = {}) => makeDocument({ id, saved_at: YEARS_AGO, ...more })
+
+/**
+ * Lets whatever is under way finish. How many steps that takes differs between
+ * versions of Node, so a test that doesn't wait can pass on this one and fail on GitHub's.
+ */
+const settle = () => vi.advanceTimersByTimeAsync(1_000)
 
 /** Turned on, with the whole of Later read. */
 async function turnedOn(...documents: FakeDocument[]) {
@@ -39,6 +47,12 @@ async function turnedOn(...documents: FakeDocument[]) {
   await vi.advanceTimersByTimeAsync(60_000)
   reader.calls = []
   return tonight
+}
+
+/** Coming back to the app, and all that sets off. */
+async function comeBack(tonight: ReturnType<typeof createTonight>) {
+  await tonight.refresh()
+  await settle()
 }
 
 const nextDay = async (days = 1) => {
@@ -100,10 +114,10 @@ function slowly(ms: number) {
 describe('night by night', () => {
   it('shows the same card all day and a different one tomorrow', async () => {
     const tonight = await turnedOn(shortlisted('a'), shortlisted('b', { saved_at: '2026-06-18T09:00:00Z' }))
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current().card?.id).toBe('a')
     await nextDay()
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current().card?.id).toBe('b')
   })
 
@@ -114,11 +128,10 @@ describe('night by night', () => {
     expect(reopened.current()).toMatchObject({ card: null, looking: true })
 
     // Nor when the app was left open overnight
-    const said: string[] = []
-    const checking = tonight.refresh()
-    tonight.subscribe(() => said.push(tonight.current().card?.id ?? 'looking'))
-    await checking
-    expect([...new Set(said.slice(1))]).toEqual(['looking', 'b'])
+    const said = new Set<string>()
+    tonight.subscribe(() => said.add(tonight.current().card?.id ?? 'looking'))
+    await comeBack(tonight)
+    expect(said).toEqual(new Set(['looking', 'b']))
   })
 
   it('remembers the card between visits without asking Reader', async () => {
@@ -131,7 +144,7 @@ describe('night by night', () => {
     const tonight = await turnedOn(shortlisted('a'), old('b'))
     await nextDay()
     reader.fault = 'offline'
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current()).toMatchObject({ card: { id: 'b' }, problem: 'offline' })
   })
 
@@ -141,22 +154,20 @@ describe('night by night', () => {
     reader.find('b').location = 'archive'
     reader.documents = reader.documents.filter((d) => d.id !== 'c')
     await nextDay()
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current()).toMatchObject({ card: { id: 'd' }, choices: 2 })
   })
 
   it('asks only for what has changed in Later, twice a day at most', async () => {
     const tonight = await turnedOn(old('a'))
-    await tonight.refresh()
-    await vi.advanceTimersByTimeAsync(1_000)
+    await comeBack(tonight)
     expect(reader.calls).toEqual(['GET shortlist', 'GET a'])
 
     await nextDay()
     reader.documents.push(old('b', { updated_at: new Date().toISOString() }))
     const asked = vi.spyOn(reader, 'fetch')
     vi.stubGlobal('fetch', reader.fetch)
-    await tonight.refresh()
-    await vi.advanceTimersByTimeAsync(1_000)
+    await comeBack(tonight)
     expect(asked.mock.calls.some(([url]) => url.includes('location=later') && url.includes('updatedAfter=2026-06-20'))).toBe(true)
     expect(tonight.current().choices).toBe(2)
   })
@@ -170,11 +181,11 @@ describe('reading it', () => {
     const tonight = await turnedOn(shortlisted('a'), shortlisted('b', { saved_at: '2026-06-18T09:00:00Z' }))
     tonight.open()
     expect(tonight.current()).toMatchObject({ opened: true, done: false })
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current().done).toBe(false)
 
     Object.assign(reader.find('a'), change)
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current()).toMatchObject({ card: { id: 'a' }, done: true })
 
     await tonight.oneMore()
@@ -185,11 +196,11 @@ describe('reading it', () => {
     const tonight = await turnedOn(shortlisted('a'), shortlisted('b', { saved_at: '2026-06-18T09:00:00Z' }))
     tonight.open()
     await nextDay()
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current()).toMatchObject({ card: { id: 'a' }, opened: false })
     // Left unopened this time, so it rests like any other
     await nextDay()
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current().card?.id).toBe('b')
   })
 
@@ -198,7 +209,7 @@ describe('reading it', () => {
     tonight.open()
     reader.find('a').location = 'archive'
     await nextDay()
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current()).toMatchObject({ card: { id: 'b' }, done: false })
   })
 
@@ -208,7 +219,7 @@ describe('reading it', () => {
     reader.find('a').reading_progress = 0.95
     reader.find('b').reading_progress = 0.95
     await nextDay()
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current()).toMatchObject({ card: { id: 'c' }, done: false })
   })
 
@@ -222,7 +233,7 @@ describe('reading it', () => {
   it('finds another if the card is deleted in Reader', async () => {
     const tonight = await turnedOn(shortlisted('a'), old('b'))
     reader.documents.shift()
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current()).toMatchObject({ card: { id: 'b' }, done: false })
   })
 })
@@ -269,10 +280,10 @@ describe('another', () => {
     const tonight = await turnedOn(old('a'), old('b'))
     await tonight.another()
     await nextDay()
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current().card).toBeNull()
     await nextDay(59)
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current().card?.id).toBe('a')
   })
 })
@@ -359,6 +370,37 @@ describe('archiving', () => {
     expect(reader.find('a').location).toBe('shortlist')
   })
 
+  it('can be undone after a change in another tab, while an earlier one is being sent', async () => {
+    let otherTab: (event: { key: string }) => void = () => {}
+    vi.stubGlobal('addEventListener', (_: string, listener: typeof otherTab) => (otherTab = listener))
+    const tonight = await turnedOn(shortlisted('a'), old('b'), old('c'))
+    await tonight.archive()
+    await vi.advanceTimersByTimeAsync(4_000)
+    await tonight.archive()
+    slowly(1_000)
+    await vi.advanceTimersByTimeAsync(1_500)
+    otherTab({ key: 'tonight' })
+    tonight.undoArchive()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(reader.find('a').location).toBe('archive')
+    expect(reader.find('b').location).toBe('later')
+  })
+
+  it('can be undone when it was pressed twice', async () => {
+    let otherTab: (event: { key: string }) => void = () => {}
+    vi.stubGlobal('addEventListener', (_: string, listener: typeof otherTab) => (otherTab = listener))
+    const tonight = await turnedOn(shortlisted('a'), old('b'))
+    slowly(1_000)
+    void tonight.archive()
+    // Calls off the search for the next card, so the first stays up
+    otherTab({ key: 'tonight' })
+    void tonight.archive()
+    tonight.undoArchive()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(tonight.current()).toMatchObject({ card: { id: 'a' }, justArchived: null })
+    expect(reader.find('a').location).toBe('shortlist')
+  })
+
   it('counts as finishing it if it had been opened', async () => {
     const tonight = await turnedOn(shortlisted('a'), old('b'))
     tonight.open()
@@ -373,7 +415,7 @@ describe('archiving', () => {
     await tonight.archive()
     vi.clearAllTimers()
     await nextDay()
-    await createTonight().refresh()
+    await comeBack(createTonight())
     expect(reader.find('a').location).toBe('archive')
   })
 
@@ -383,7 +425,7 @@ describe('archiving', () => {
     reader.fault = fault
     await vi.advanceTimersByTimeAsync(6_000)
     reader.fault = null
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(reader.find('a').location).toBe('archive')
   })
 
@@ -393,7 +435,7 @@ describe('archiving', () => {
     reader.documents = reader.documents.filter((d) => d.id !== 'a')
     await vi.advanceTimersByTimeAsync(6_000)
     reader.calls = []
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current()).toMatchObject({ card: { id: 'b' }, problem: null })
     expect(reader.calls).toEqual(['GET shortlist', 'GET b'])
   })
@@ -403,7 +445,7 @@ describe('when things go wrong', () => {
   it('asks for a new token, and keeps its place once it has one', async () => {
     const tonight = await turnedOn(shortlisted('a'), old('b'))
     reader.token = 'newer'
-    await tonight.refresh()
+    await comeBack(tonight)
     expect(tonight.current().problem).toBe('token')
     expect(await tonight.turnOn('newer')).toBeNull()
     await vi.advanceTimersByTimeAsync(0)
@@ -435,7 +477,7 @@ describe('when things go wrong', () => {
     await vi.advanceTimersByTimeAsync(10_000)
     reader.fault = null
     reader.calls = []
-    await tonight.refresh()
+    await comeBack(tonight)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(reader.calls.filter((c) => c.startsWith('GET later'))).toEqual(['GET later', 'GET later from 100'])
     expect(tonight.current().choices).toBe(151)
@@ -454,8 +496,7 @@ describe('when things go wrong', () => {
     expect(tonight.current().problem).not.toBeNull()
     reader.fault = null
     vi.stubGlobal('fetch', reader.fetch)
-    await tonight.refresh()
-    await vi.advanceTimersByTimeAsync(1_000)
+    await comeBack(tonight)
     expect(tonight.current()).toMatchObject({ card: { id: 'a' }, problem: null })
   })
 
@@ -463,8 +504,7 @@ describe('when things go wrong', () => {
     const tonight = await turnedOn()
     await vi.advanceTimersByTimeAsync(60_000)
     reader.documents.push(old('a', { updated_at: new Date().toISOString() }))
-    await tonight.refresh()
-    await vi.advanceTimersByTimeAsync(1_000)
+    await comeBack(tonight)
     expect(tonight.current().card?.id).toBe('a')
   })
 

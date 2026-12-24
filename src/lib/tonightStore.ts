@@ -300,7 +300,8 @@ export function createTonight() {
     justArchived = null
     clearTimeout(undoTimer)
     if (k && item) {
-      k.archiving = k.archiving.filter((other) => other !== item)
+      // Every time it was pressed, or it would go anyway
+      k.archiving = k.archiving.filter((other) => other.article.id !== item.article.id)
       k.articles[item.article.id] = item.article
       // What took its place was barely seen, so it can come round again
       if (k.card && k.card.id !== item.article.id) delete k.shown[k.card.id]
@@ -357,6 +358,8 @@ export function createTonight() {
   // Turned off, or moved on, in another tab
   globalThis.addEventListener?.('storage', (event) => {
     if (event.key !== KEY && event.key !== null) return
+    // What's read back has its own list to send, and Undo only knows about that one
+    if (kept) kept.archiving = []
     kept = load()
     search = null
     tell()
